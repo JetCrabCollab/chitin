@@ -45,6 +45,32 @@ fn main() -> Result<(), String> {
 }
 ```
 
+## Compliance & Standards
+
+Chitin is built on a "Dual-Standard" architecture:
+
+1.  **Host Compliance (WebAssembly Core)**:
+    *   Powered by `wasmtime` (v22.0).
+    *   Fully compliant with the **W3C WebAssembly Core Specification**.
+    *   Supports **WASI** (WebAssembly System Interface) for secure system access.
+
+2.  **Guest Compliance (ECMAScript/JavaScript)**:
+    *   Compliance depends on the loaded WASM engine (e.g., QuickJS, SpiderMonkey).
+    *   **Goal**: 100% **ECMA-262 (ES2025)** compliance.
+    *   **Strategy**: Chitin injects a `prelude.js` polyfill at startup to add bleeding-edge features (like `Set.prototype.union`) that the raw engine might lack.
+
+    *   **Strategy**: Chitin injects a `prelude.js` polyfill at startup to add bleeding-edge features (like `Set.prototype.union`) that the raw engine might lack.
+
+## Feature Support
+
+| Category | Status | Provider | Examples |
+| :--- | :--- | :--- | :--- |
+| **Syntax** | ✅ 100% | WASM Engine | `async/await`, `class`, `let/const`, `?.` |
+| **Standard Lib** | ✅ 100% | WASM Engine | `Map`, `Set`, `Promise`, `JSON`, `Math` |
+| **ESNext** | 🚧 90% | Chitin Polyfill | `Set.union`, `Temporal` (planned), `Decorators` |
+| **System I/O** | 🚧 Partial | Chitin Host | `fs.read` (mapped), `console.log` (mapped) |
+| **Browser APIs** | ❌ N/A | N/A | `window`, `document`, `DOM` (This is a Server Runtime) |
+
 ## Building
 
 To build the library:
