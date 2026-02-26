@@ -9,8 +9,8 @@
 | **Architecture** | ✅ **Complete** | Modular `bindings/`, Builder Config, `wasmtime` integration. |
 | **CLI Integration** | ✅ **Complete** | `repl`, `run`, `eval` fully wired to `JetCrabRuntime`. |
 | **Host Bindings** | ✅ **Implemented** | `fs`: read file, canonicalize (write to guest buffer). `net`: fetch HTTP(S), `_host_fetch_result(id, buf, cap)` for body. Prelude runs on first `evaluate()`. |
-| **WASM Binary** | ❌ **Missing** | Requires `quickjs.wasm` (or equivalent) to execute JS. Without it, `evaluate()` returns placeholder. |
-| **Memory Model** | 🚧 **Partial** | Host writes to guest memory (buf_ptr, buf_cap) for fs and fetch result. |
+| **WASM Binary** | Optional | Use `quickjs.wasm` (or stub) that exports the [Guest ABI](#guest-abi-expected-from-wasm-module). Without it, `evaluate()` returns placeholder. |
+| **Memory Model** | OK | Host writes source at offset 0; guest writes result at RESULT_OFFSET; host reads via `get_result`. |
 
 Chitin is the core execution engine for the JetCrab Runtime. It is designed as a lightweight, embeddable library that wraps a WebAssembly (WASM) runtime to execute JavaScript code.
 
@@ -43,14 +43,13 @@ Initialize and use the engine:
 ```rust
 use chitin::{JetCrabEngine, EngineConfig};
 
-fn main() -> Result<(), String> {
+#[tokio::main]
+async fn main() -> Result<(), String> {
     let mut engine = JetCrabEngine::new();
     
-    // Initialize the engine (loads the WASM module)
     engine.init()?;
     
-    // Evaluate JavaScript code
-    let result = engine.evaluate("2 + 2")?;
+    let result = engine.evaluate("2 + 2").await?;
     println!("Result: {}", result);
     
     Ok(())
@@ -107,6 +106,19 @@ Guests that link against Chitin's `env` module can use:
 - **`_host_fetch_result(id, buf_ptr, buf_cap) -> i32`**  
   Copies the response body for fetch `id` into buffer at `buf_ptr`. Returns bytes written, or `-1` if id is invalid or buffer too small.
 
-## License
+## Guest ABI (expected from WASM module)
+
+For `evaluate(source)` to run code and return the result string, the WASM module (e.g. `quickjs.wasm`) must export:
+
+- **`memory`** (WebAssembly Memory)  
+  Linear memory. Host writes the JS source at offset `0` (UTF-8 bytes). Guest may write the evaluation result at offset `0x10000` (RESULT_OFFSET) for `get_result` to read.
+
+- **`eval(ptr: i32, len: i32) -> i32`**  
+  Evaluates the JavaScript code in memory at `[ptr, ptr+len)`. Returns `0` on success or non-zero on error. The guest should write the result (e.g. string representation) into the result area so `get_result` can return it.
+
+- **`get_result(ptr: i32, max_len: i32) -> i32`**  
+  Writes the last evaluation result into memory at `[ptr, ptr+max_len)`. Returns the number of bytes written. Host calls this with `ptr = 0x10000`, `max_len = 32768` and then reads from memory.
+
+A minimal stub that echoes the input as the result is in `tests/fixtures/quickjs_stub.wat`. Compile it to WASM and place as `quickjs.wasm` (or set `EngineConfig::wasm_binary_path`) to test the full path without a real JS engine.
 
 This project is licensed under the MIT License.

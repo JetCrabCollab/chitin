@@ -16,6 +16,7 @@ pub struct JetCrabEngine {
     module: Option<Module>,
     config: EngineConfig,
     prelude_done: bool,
+    execution_count: u64,
 }
 
 /// State stored within the WASM store
@@ -25,6 +26,9 @@ pub(crate) struct EngineState {
     pub fetch_results: std::sync::Mutex<HashMap<i32, Vec<u8>>>,
     pub next_fetch_id: std::sync::atomic::AtomicI32,
 }
+
+const RESULT_OFFSET: u32 = 0x10000;
+const RESULT_MAX_LEN: u32 = 32768;
 
 /// Configuration for the JetCrab Engine
 #[derive(Debug, Clone)]
@@ -143,6 +147,7 @@ impl JetCrabEngine {
             module: None,
             config,
             prelude_done: false,
+            execution_count: 0,
         }
     }
 
@@ -193,35 +198,54 @@ impl JetCrabEngine {
         if self.module.is_none() {
             // Fallback / Placeholder behavior
             info!("Value from Placeholder Engine: Code received '{}'", source);
+            self.execution_count = self.execution_count.saturating_add(1);
             return Ok(format!("(WASM Engine Placeholder) Evaluated: {}", source.chars().take(20).collect::<String>()));
         }
 
-        // Real implementation would instantiate module and call eval export
         let module = self.module.as_ref().unwrap();
         let mut instance = self.linker.instantiate_async(&mut self.store, module)
             .await
             .map_err(|e| format!("Failed to instantiate WASM: {}", e))?;
-            
-        // Look for 'eval' export (Standard QuickJS WASM interface usually exposes 'eval' or similar)
-        // For our test fixture, we export 'eval'.
-        let eval_func = instance.get_typed_func::<(), ()>(&mut self.store, "eval"); 
-        
-        // Check for different signatures or just 'start'
-        // For verification WAT, we use (i32, i32) -> i32
-        match instance.get_typed_func::<(i32, i32), i32>(&mut self.store, "eval") {
+
+        let memory = instance.get_memory(&mut self.store, "memory")
+            .ok_or_else(|| "WASM module has no 'memory' export".to_string())?;
+
+        let source_bytes = source.as_bytes();
+        if source_bytes.len() > RESULT_OFFSET as usize {
+            return Err("Source code too long".to_string());
+        }
+        memory.write(&mut self.store, 0, source_bytes)
+            .map_err(|e| format!("Failed to write source to WASM memory: {}", e))?;
+
+        let eval_func = instance.get_typed_func::<(i32, i32), i32>(&mut self.store, "eval");
+        match eval_func {
             Ok(func) => {
-                // Call eval(0, 0) - args ignored by our test WAT
-                // In real QuickJS, we would write string to memory first, then pass ptr/len
-                let _ = func.call_async(&mut self.store, (0, 0)).await
+                let _ = func.call_async(&mut self.store, (0, source_bytes.len() as i32)).await
                     .map_err(|e| format!("Failed to call eval: {}", e))?;
-            },
+            }
             Err(_) => {
-                // Fallback: Check for start or main
-                 info!("No 'eval' export found. Module instantiated only.");
+                info!("No 'eval' export with (i32,i32)->i32. Module instantiated only.");
+                self.execution_count = self.execution_count.saturating_add(1);
+                return Ok("Executed in WASM".to_string());
             }
         }
-        
-        Ok("Executed in WASM".to_string())
+
+        let mut result = String::from("Executed in WASM");
+        if let Ok(get_result_func) = instance.get_typed_func::<(i32, i32), i32>(&mut self.store, "get_result") {
+            let len = get_result_func.call_async(&mut self.store, (RESULT_OFFSET as i32, RESULT_MAX_LEN as i32)).await
+                .map_err(|e| format!("Failed to call get_result: {}", e))?;
+            if len > 0 && (len as u32) <= RESULT_MAX_LEN {
+                let mut buf = vec![0u8; len as usize];
+                memory.read(&mut self.store, RESULT_OFFSET as u64, &mut buf)
+                    .map_err(|e| format!("Failed to read result from WASM memory: {}", e))?;
+                if let Ok(s) = String::from_utf8(buf) {
+                    result = s;
+                }
+            }
+        }
+
+        self.execution_count = self.execution_count.saturating_add(1);
+        Ok(result)
     }
 
     /// Set a global variable (placeholder)
@@ -233,6 +257,20 @@ impl JetCrabEngine {
     /// Get a global variable
     pub fn get_global(&mut self, name: &str) -> Option<String> {
         self.store.data().globals.get(name).cloned()
+    }
+
+    /// Engine statistics
+    pub fn get_stats(&self) -> EngineStats {
+        EngineStats {
+            globals_count: self.store.data().globals.len(),
+            memory_usage: 0,
+            execution_count: self.execution_count,
+        }
+    }
+
+    /// Evaluate and return result as string (alias for evaluate, for sync callers that block)
+    pub async fn evaluate_to_string(&mut self, source: &str) -> Result<String, String> {
+        self.evaluate(source).await
     }
 }
 
