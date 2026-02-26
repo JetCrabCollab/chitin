@@ -1,5 +1,17 @@
 # Chitin
 
+> The robust, modular WASM-based engine for JetCrab.
+
+## 📊 Status: **Architectural Preview (v0.4.0)**
+
+| Component | Status | Notes |
+| :--- | :--- | :--- |
+| **Architecture** | ✅ **Complete** | Modular `bindings/`, Builder Config, `wasmtime` integration. |
+| **CLI Integration** | ✅ **Complete** | `repl`, `run`, `eval` fully wired to `JetCrabRuntime`. |
+| **Host Bindings** | ✅ **Implemented** | `fs`: read file, canonicalize (write to guest buffer). `net`: fetch HTTP(S), `_host_fetch_result(id, buf, cap)` for body. Prelude runs on first `evaluate()`. |
+| **WASM Binary** | ❌ **Missing** | Requires `quickjs.wasm` (or equivalent) to execute JS. Without it, `evaluate()` returns placeholder. |
+| **Memory Model** | 🚧 **Partial** | Host writes to guest memory (buf_ptr, buf_cap) for fs and fetch result. |
+
 Chitin is the core execution engine for the JetCrab Runtime. It is designed as a lightweight, embeddable library that wraps a WebAssembly (WASM) runtime to execute JavaScript code.
 
 ## Overview
@@ -78,6 +90,22 @@ To build the library:
 ```bash
 cargo build --release
 ```
+
+## Host binding ABI (for WASM guests)
+
+Guests that link against Chitin's `env` module can use:
+
+- **`_host_fs_read(path_ptr, path_len, buf_ptr, buf_cap) -> i32`**  
+  Reads file at path from guest memory. Writes file content into guest buffer at `buf_ptr` (max `buf_cap` bytes). Returns bytes written, or `-1` on error.
+
+- **`_host_fs_canonicalize(path_ptr, path_len, buf_ptr, buf_cap) -> i32`**  
+  Canonicalizes path. Writes result path (UTF-8) into buffer at `buf_ptr`. Returns bytes written, or `-1` on error.
+
+- **`_host_fetch(url_ptr, url_len, opt_ptr, opt_len) -> i32`**  
+  Performs HTTP(S) GET. Returns a fetch id (non-negative). Use `_host_fetch_result` to retrieve the body.
+
+- **`_host_fetch_result(id, buf_ptr, buf_cap) -> i32`**  
+  Copies the response body for fetch `id` into buffer at `buf_ptr`. Returns bytes written, or `-1` if id is invalid or buffer too small.
 
 ## License
 

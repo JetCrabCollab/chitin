@@ -1,0 +1,10 @@
+(module
+  (import "env" "_host_log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "Hello from WASM Bridge!")
+  (func (export "eval") (param i32 i32) (result i32)
+    ;; Calculate length of string (21 bytes)
+    (call $log (i32.const 0) (i32.const 21))
+    (i32.const 0)
+  )
+)

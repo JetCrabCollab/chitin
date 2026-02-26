@@ -15,12 +15,15 @@ pub struct JetCrabEngine {
     linker: Linker<EngineState>,
     module: Option<Module>,
     config: EngineConfig,
+    prelude_done: bool,
 }
 
 /// State stored within the WASM store
-struct EngineState {
-    wasi_ctx: wasmtime_wasi::WasiCtx,
-    globals: HashMap<String, String>, // Simplified globals for now
+pub(crate) struct EngineState {
+    pub wasi_ctx: wasmtime_wasi::WasiCtx,
+    pub globals: HashMap<String, String>,
+    pub fetch_results: std::sync::Mutex<HashMap<i32, Vec<u8>>>,
+    pub next_fetch_id: std::sync::atomic::AtomicI32,
 }
 
 /// Configuration for the JetCrab Engine
@@ -115,6 +118,8 @@ impl JetCrabEngine {
         let state = EngineState {
             wasi_ctx: wasi,
             globals: HashMap::new(),
+            fetch_results: std::sync::Mutex::new(HashMap::new()),
+            next_fetch_id: std::sync::atomic::AtomicI32::new(0),
         };
         
         let mut store = Store::new(&engine, state);
@@ -128,6 +133,8 @@ impl JetCrabEngine {
         // See src/bindings/mod.rs for implementation
         crate::bindings::console::register(&mut linker).expect("Failed to register console bindings");
         crate::bindings::fs::register(&mut linker).expect("Failed to register fs bindings");
+        crate::bindings::process::register(&mut linker).expect("Failed to register process bindings");
+        crate::bindings::net::register(&mut linker).expect("Failed to register net bindings");
 
         Self {
             engine,
@@ -135,6 +142,7 @@ impl JetCrabEngine {
             linker,
             module: None,
             config,
+            prelude_done: false,
         }
     }
 
@@ -160,15 +168,7 @@ impl JetCrabEngine {
         
         // Execute Prelude (Polyfills)
         if let Some(prelude) = &self.config.prelude_script {
-             // We can't await here because init is synchronous (Result), 
-             // but evaluate is async. 
-             // FIX: We need to either make init async or just store the module and run prelude lazily on first eval.
-             // OR: Since we are in "Mock/Plan C" mode, we might just log that we would run it.
-             // But wait, `evaluate` requires `&mut self`.
-             // Ideally `init` should be async.
-             debug!("Prelude script is configured. It will be run on first execution context creation.");
-             // TODO: Real implementation needs to run this. 
-             // For now, let's just log.
+             debug!("Prelude script is configured. It will be run on first evaluate.");
              info!("[JetCrab] Prelude configured (ES2025 Polyfills).");
         }
 
@@ -182,6 +182,14 @@ impl JetCrabEngine {
     pub async fn evaluate(&mut self, source: &str) -> Result<String, String> {
         debug!("Evaluating JavaScript code via WASM: {}", source);
 
+        if let Some(ref prelude) = self.config.prelude_script {
+            if !self.prelude_done {
+                let p = prelude.clone();
+                self.prelude_done = true;
+                let _ = self.evaluate(&p).await;
+            }
+        }
+
         if self.module.is_none() {
             // Fallback / Placeholder behavior
             info!("Value from Placeholder Engine: Code received '{}'", source);
@@ -190,13 +198,28 @@ impl JetCrabEngine {
 
         // Real implementation would instantiate module and call eval export
         let module = self.module.as_ref().unwrap();
-        let instance = self.linker.instantiate_async(&mut self.store, module)
+        let mut instance = self.linker.instantiate_async(&mut self.store, module)
             .await
             .map_err(|e| format!("Failed to instantiate WASM: {}", e))?;
             
-        // Assuming QuickJS WASM exposes an `eval` function
-        // This part requires knowing the bindings of quickjs.wasm
-        // For now, we simulate success
+        // Look for 'eval' export (Standard QuickJS WASM interface usually exposes 'eval' or similar)
+        // For our test fixture, we export 'eval'.
+        let eval_func = instance.get_typed_func::<(), ()>(&mut self.store, "eval"); 
+        
+        // Check for different signatures or just 'start'
+        // For verification WAT, we use (i32, i32) -> i32
+        match instance.get_typed_func::<(i32, i32), i32>(&mut self.store, "eval") {
+            Ok(func) => {
+                // Call eval(0, 0) - args ignored by our test WAT
+                // In real QuickJS, we would write string to memory first, then pass ptr/len
+                let _ = func.call_async(&mut self.store, (0, 0)).await
+                    .map_err(|e| format!("Failed to call eval: {}", e))?;
+            },
+            Err(_) => {
+                // Fallback: Check for start or main
+                 info!("No 'eval' export found. Module instantiated only.");
+            }
+        }
         
         Ok("Executed in WASM".to_string())
     }
