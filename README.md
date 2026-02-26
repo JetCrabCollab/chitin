@@ -1,6 +1,8 @@
 # Chitin
 
-> The robust, modular WASM-based engine for JetCrab.
+> The JavaScript execution engine for JetCrab - our Bun engine equivalent.
+
+Chitin is the core JS engine that powers JetCrab. Like Bun uses JavaScriptCore, JetCrab uses Chitin: a fast, portable, WASM-based engine for parsing and executing JavaScript.
 
 ## 📊 Status: **Architectural Preview (v0.4.0)**
 
@@ -99,6 +101,24 @@ Guests that link against Chitin's `env` module can use:
 
 - **`_host_fs_canonicalize(path_ptr, path_len, buf_ptr, buf_cap) -> i32`**  
   Canonicalizes path. Writes result path (UTF-8) into buffer at `buf_ptr`. Returns bytes written, or `-1` on error.
+
+- **`_host_fs_write(path_ptr, path_len, data_ptr, data_len) -> i32`**  
+  Writes data to file. Returns `0` on success or `-1` on error.
+
+- **`_host_fs_exists(path_ptr, path_len) -> i32`**  
+  Returns `1` if path exists, `0` otherwise.
+
+- **`_host_fs_mkdir(path_ptr, path_len) -> i32`**  
+  Creates directory. Returns `0` on success or `-1` on error.
+
+- **`_host_fs_readdir(path_ptr, path_len, buf_ptr, buf_cap) -> i32`**  
+  Reads directory entries (newline-separated names). Returns bytes written or `-1` on error.
+
+- **`_host_fs_unlink(path_ptr, path_len) -> i32`**  
+  Removes file. Returns `0` on success or `-1` on error.
+
+- **`_host_fs_rmdir(path_ptr, path_len) -> i32`**  
+  Removes empty directory. Returns `0` on success or `-1` on error.
 
 - **`_host_fetch(url_ptr, url_len, opt_ptr, opt_len) -> i32`**  
   Performs HTTP(S) GET. Returns a fetch id (non-negative). Use `_host_fetch_result` to retrieve the body.
